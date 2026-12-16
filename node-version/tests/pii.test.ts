@@ -65,6 +65,8 @@ describe('PII tools', () => {
       flattenPdf: vi.fn(),
       redactPdf: vi.fn(),
       watermarkPdf: vi.fn(),
+      watermarkPdfWithText: vi.fn(),
+      stampPdf: vi.fn(),
       ocrPdf: vi.fn(),
       optimizePdf: vi.fn(),
       compressPdf: vi.fn(),

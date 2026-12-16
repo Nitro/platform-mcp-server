@@ -150,7 +150,11 @@
     },
     {
       "name": "watermark_pdf",
-      "description": "Adds an image watermark to a PDF file."
+      "description": "Adds an image or text watermark to a PDF file."
+    },
+    {
+      "name": "stamp_pdf",
+      "description": "Stamps an image (e.g. a signature) or text onto specific pages of a PDF, written into the page content."
     },
     {
       "name": "ocr_pdf",
