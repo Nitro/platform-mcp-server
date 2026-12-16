@@ -12,6 +12,8 @@ import type {
   OptimizationParams,
   PageRotation,
   PdfMetadata,
+  StampParams,
+  TextContent,
   WatermarkParams,
 } from '../handlers/platformHandler.js';
 
@@ -95,6 +97,84 @@ function _parsePageNumbers(pageNumbers: string[]): number[] {
     }
   }
   return [...new Set(indices)].sort((a, b) => a - b);
+}
+
+const _STAMP_PAGE_PATTERN = /^(last|[1-9][0-9]*(-[1-9][0-9]*)?)$/;
+
+// Strict, unlike _parsePageNumbers: "last" maps to -1, anything that is not "n", "a-b" (a <= b)
+// or "last" is an input error.
+function _parseStampPageNumbers(pageNumbers: string[]): number[] {
+  const indices = new Set<number>();
+  for (const part of pageNumbers) {
+    if (!_STAMP_PAGE_PATTERN.test(part)) {
+      throw new UserFacingError(
+        `Invalid page number: "${part}". Use 1-based pages like "3", ranges like "2-5", or "last".`,
+      );
+    }
+    if (part === 'last') {
+      indices.add(-1);
+      continue;
+    }
+    const [startStr = '', endStr = startStr] = part.split('-');
+    const start = parseInt(startStr, 10);
+    const end = parseInt(endStr, 10);
+    if (start > end) {
+      throw new UserFacingError(`Invalid page range: "${part}". The start must be <= the end.`);
+    }
+    for (let page = start; page <= end; page++) {
+      indices.add(page - 1);
+    }
+  }
+  return [...indices];
+}
+
+const _textSchema = z
+  .object({
+    value: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe(
+        'The text. Use a real line break for a new line, not the two characters backslash-n.',
+      ),
+    font: z.enum(['helvetica', 'times', 'courier']).optional().describe('Default helvetica.'),
+    bold: z.boolean().optional().describe('Default false.'),
+    italic: z.boolean().optional().describe('Default false.'),
+    fontSize: z
+      .number()
+      .positive()
+      .max(1000)
+      .optional()
+      .describe(
+        'Points, at most 1000. Omit to fit the box; if given, used exactly and may extend past the box.',
+      ),
+    color: z
+      .string()
+      .regex(/^#[0-9A-Fa-f]{6}$/)
+      .optional()
+      .describe('#RRGGBB. Default #000000.'),
+    align: z.enum(['left', 'center', 'right']).optional().describe('Default center.'),
+  })
+  .strict()
+  .nullable()
+  .optional()
+  .describe('Text content. Use either imagePath or text.');
+
+function _isSet<T>(value: T | null | undefined): value is T {
+  return value !== null && value !== undefined;
+}
+
+function _assertExactlyOneContentSource(
+  imagePath: string | null | undefined,
+  text: TextContent | null | undefined,
+): void {
+  const hasImage = imagePath !== undefined && imagePath !== null;
+  const hasText = text !== undefined && text !== null;
+  if (hasImage === hasText) {
+    throw new UserFacingError(
+      `Provide exactly one of imagePath or text: ${hasImage ? 'both were given' : 'neither was given'}.`,
+    );
+  }
 }
 
 function _successResult(
@@ -492,14 +572,24 @@ export function register(server: McpServer, context: AppContext): void {
   server.registerTool(
     'watermark_pdf',
     {
-      description: 'Adds an image watermark to a PDF file.',
+      description: 'Adds an image or text watermark to a PDF file.',
       inputSchema: {
         ...singleFileInputSchema.shape,
         imagePath: z
           .string()
+          .optional()
+          .nullable()
           .describe(
             "Full path to the watermark image file (e.g., '~/Downloads/watermark.png'). " +
-              'Supported formats: JPG, JPEG, PNG, TIFF, BMP, GIF, SVG.',
+              'Supported formats: JPG, JPEG, PNG, TIFF, BMP, GIF, SVG. Use either imagePath or text.',
+          ),
+        text: _textSchema,
+        keepAspectRatio: z
+          .boolean()
+          .optional()
+          .nullable()
+          .describe(
+            'Image only. true = fit inside the box without distortion; false (default) = stretch to fill the box.',
           ),
         boundingBox: z
           .array(z.number())
@@ -510,14 +600,20 @@ export function register(server: McpServer, context: AppContext): void {
             'Bounding box [x0, y0, x1, y1] in PDF points for watermark placement. ' +
               'Required unless both fitToPageWidth and fitToPageHeight are true.',
           ),
-        centerOnPage: z.boolean().optional().describe('Center the watermark on the page'),
+        centerOnPage: z
+          .boolean()
+          .optional()
+          .nullable()
+          .describe('Center the watermark on the page'),
         contentDepth: z
           .enum(['above_existing', 'below_existing'])
           .optional()
+          .nullable()
           .describe('Whether to render the watermark above or below existing page content'),
         fitToPageWidth: z
           .boolean()
           .optional()
+          .nullable()
           .describe(
             'Scale watermark to fit the page width. ' +
               'Requires boundingBox for vertical positioning unless fitToPageHeight is also true.',
@@ -525,6 +621,7 @@ export function register(server: McpServer, context: AppContext): void {
         fitToPageHeight: z
           .boolean()
           .optional()
+          .nullable()
           .describe(
             'Scale watermark to fit the page height. ' +
               'Requires boundingBox for horizontal positioning unless fitToPageWidth is also true.',
@@ -539,6 +636,7 @@ export function register(server: McpServer, context: AppContext): void {
           .min(0)
           .max(1)
           .optional()
+          .nullable()
           .describe('Opacity of the watermark (0.0 to 1.0, default 1.0)'),
         pageNumbers: z
           .array(z.string())
@@ -551,8 +649,13 @@ export function register(server: McpServer, context: AppContext): void {
         rotateWithPage: z
           .boolean()
           .optional()
+          .nullable()
           .describe('Whether the watermark rotates along with page rotation'),
-        rotation: z.number().optional().describe('Rotation angle for the watermark in degrees'),
+        rotation: z
+          .number()
+          .optional()
+          .nullable()
+          .describe('Rotation angle for the watermark in degrees'),
       },
       annotations: NON_DESTRUCTIVE('Add Watermark'),
     },
@@ -561,6 +664,8 @@ export function register(server: McpServer, context: AppContext): void {
         const filesHandler = getDep(context, 'filesHandler');
         const platformHandler = getDep(context, 'platformHandler');
 
+        _assertExactlyOneContentSource(args.imagePath, args.text);
+
         const pageIndices =
           args.pageNumbers !== null && args.pageNumbers !== undefined
             ? _parsePageNumbers(args.pageNumbers)
@@ -568,26 +673,33 @@ export function register(server: McpServer, context: AppContext): void {
 
         const params: WatermarkParams = {
           ...(args.boundingBox !== undefined && { boundingBox: args.boundingBox }),
-          ...(args.centerOnPage !== undefined && { centerOnPage: args.centerOnPage }),
-          ...(args.contentDepth !== undefined && { contentDepth: args.contentDepth }),
-          ...(args.fitToPageWidth !== undefined && { fitToPageWidth: args.fitToPageWidth }),
-          ...(args.fitToPageHeight !== undefined && { fitToPageHeight: args.fitToPageHeight }),
+          ...(_isSet(args.centerOnPage) && { centerOnPage: args.centerOnPage }),
+          ...(_isSet(args.contentDepth) && { contentDepth: args.contentDepth }),
+          ...(_isSet(args.fitToPageWidth) && { fitToPageWidth: args.fitToPageWidth }),
+          ...(_isSet(args.fitToPageHeight) && { fitToPageHeight: args.fitToPageHeight }),
           ...(args.flip !== undefined && { flip: args.flip }),
-          ...(args.opacity !== undefined && { opacity: args.opacity }),
+          ...(_isSet(args.keepAspectRatio) && { keepAspectRatio: args.keepAspectRatio }),
+          ...(_isSet(args.opacity) && { opacity: args.opacity }),
           ...(pageIndices !== undefined && { pageIndices }),
-          ...(args.rotateWithPage !== undefined && { rotateWithPage: args.rotateWithPage }),
-          ...(args.rotation !== undefined && { rotation: args.rotation }),
+          ...(_isSet(args.rotateWithPage) && { rotateWithPage: args.rotateWithPage }),
+          ...(_isSet(args.rotation) && { rotation: args.rotation }),
+          ...(_isSet(args.text) && { text: args.text }),
         };
 
         const pdfBytes = filesHandler.read(args.inputPath);
-        const imageBytes = filesHandler.read(args.imagePath);
-        const imageContentType = _imageContentTypeFromPath(args.imagePath);
-        const watermarkedBytes = await platformHandler.watermarkPdf(
-          pdfBytes,
-          imageBytes,
-          imageContentType,
-          params,
-        );
+        let watermarkedBytes: Buffer;
+        if (_isSet(args.imagePath)) {
+          const imageBytes = filesHandler.read(args.imagePath);
+          const imageContentType = _imageContentTypeFromPath(args.imagePath);
+          watermarkedBytes = await platformHandler.watermarkPdf(
+            pdfBytes,
+            imageBytes,
+            imageContentType,
+            params,
+          );
+        } else {
+          watermarkedBytes = await platformHandler.watermarkPdfWithText(pdfBytes, params);
+        }
 
         const outputPath = filesHandler.write(args.inputPath, watermarkedBytes, {
           stemSuffix: 'watermarked',
@@ -597,6 +709,111 @@ export function register(server: McpServer, context: AppContext): void {
         return _successResult(path.basename(outputPath));
       } catch (err) {
         return handleToolError('watermark_pdf', err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'stamp_pdf',
+    {
+      description:
+        'Stamps an image (e.g. a signature) or text onto specific pages of a PDF, written into the page content.',
+      inputSchema: {
+        ...singleFileInputSchema.shape,
+        imagePath: z
+          .string()
+          .optional()
+          .nullable()
+          .describe(
+            'Full path to the stamp image, e.g. a signature (JPG, JPEG, PNG, TIFF, BMP, GIF, SVG). ' +
+              'Use either imagePath or text.',
+          ),
+        text: _textSchema,
+        pageNumbers: z
+          .array(z.string().regex(_STAMP_PAGE_PATTERN))
+          .min(1)
+          .describe(
+            '1-based page numbers or ranges, with the item "last" for the last page, ' +
+              'e.g. ["1", "3-5", "last"]. Pages that don\'t exist are rejected, so check the page count first.',
+          ),
+        anchor: z
+          .enum([
+            'top_left',
+            'top_center',
+            'top_right',
+            'center_left',
+            'center',
+            'center_right',
+            'bottom_left',
+            'bottom_center',
+            'bottom_right',
+          ])
+          .optional()
+          .nullable()
+          .describe('Default top_left.'),
+        boundingBox: z
+          .array(z.number())
+          .length(4)
+          .describe(
+            "[x, y, w, h] in PDF points. w and h > 0. x/y = gap inwards from the anchor's page edge(s) to the box; ignored on an axis the anchor centres.",
+          ),
+        keepAspectRatio: z
+          .boolean()
+          .optional()
+          .nullable()
+          .describe(
+            'Image only. true (default) = fit inside the box without distortion; false = stretch.',
+          ),
+        opacity: z.number().min(0).max(1).optional().nullable().describe('Default 1.'),
+        rotation: z
+          .number()
+          .optional()
+          .nullable()
+          .describe('Degrees, counter-clockwise, around the box centre.'),
+        contentDepth: z
+          .enum(['above_existing', 'below_existing'])
+          .optional()
+          .nullable()
+          .describe('Default above_existing.'),
+      },
+      annotations: NON_DESTRUCTIVE('Stamp PDF'),
+    },
+    async (args) => {
+      try {
+        const filesHandler = getDep(context, 'filesHandler');
+        const platformHandler = getDep(context, 'platformHandler');
+
+        _assertExactlyOneContentSource(args.imagePath, args.text);
+        const pageIndices = _parseStampPageNumbers(args.pageNumbers);
+
+        const params: StampParams = {
+          pageIndices,
+          boundingBox: args.boundingBox,
+          ...(_isSet(args.anchor) && { anchor: args.anchor }),
+          ...(_isSet(args.text) && { text: args.text }),
+          ...(_isSet(args.keepAspectRatio) && { keepAspectRatio: args.keepAspectRatio }),
+          ...(_isSet(args.opacity) && { opacity: args.opacity }),
+          ...(_isSet(args.rotation) && { rotation: args.rotation }),
+          ...(_isSet(args.contentDepth) && { contentDepth: args.contentDepth }),
+        };
+
+        const pdfBytes = filesHandler.read(args.inputPath);
+        const image = _isSet(args.imagePath)
+          ? {
+              bytes: filesHandler.read(args.imagePath),
+              contentType: _imageContentTypeFromPath(args.imagePath),
+            }
+          : undefined;
+        const stampedBytes = await platformHandler.stampPdf(pdfBytes, image, params);
+
+        const outputPath = filesHandler.write(args.inputPath, stampedBytes, {
+          stemSuffix: 'stamped',
+          ext: 'pdf',
+        });
+
+        return _successResult(path.basename(outputPath));
+      } catch (err) {
+        return handleToolError('stamp_pdf', err);
       }
     },
   );

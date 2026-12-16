@@ -73,7 +73,41 @@ export interface PdfMetadata {
   readonly trapped?: string;
 }
 
+export interface TextContent {
+  readonly value: string;
+  readonly font?: 'helvetica' | 'times' | 'courier' | undefined;
+  readonly bold?: boolean | undefined;
+  readonly italic?: boolean | undefined;
+  readonly fontSize?: number | undefined;
+  readonly color?: string | undefined;
+  readonly align?: 'left' | 'center' | 'right' | undefined;
+}
+
+export type StampAnchor =
+  | 'top_left'
+  | 'top_center'
+  | 'top_right'
+  | 'center_left'
+  | 'center'
+  | 'center_right'
+  | 'bottom_left'
+  | 'bottom_center'
+  | 'bottom_right';
+
+export interface StampParams {
+  readonly pageIndices: number[];
+  readonly boundingBox: number[];
+  readonly anchor?: StampAnchor;
+  readonly text?: TextContent;
+  readonly keepAspectRatio?: boolean;
+  readonly opacity?: number;
+  readonly rotation?: number;
+  readonly contentDepth?: 'above_existing' | 'below_existing';
+}
+
 export interface WatermarkParams {
+  readonly text?: TextContent;
+  readonly keepAspectRatio?: boolean;
   readonly boundingBox?: number[] | null;
   readonly centerOnPage?: boolean;
   readonly contentDepth?: 'above_existing' | 'below_existing';
@@ -429,6 +463,32 @@ export class PlatformHandler {
     const { body } = await this._client.run('transformations', [pdfFile, imageFile], {
       method: 'watermark',
       params: params as Record<string, unknown>,
+    });
+    return body;
+  }
+
+  async watermarkPdfWithText(pdfBytes: Buffer, params: WatermarkParams): Promise<Buffer> {
+    const pdfFile = createBytesFile(ContentType.PDF, pdfBytes, 'input.pdf');
+    const { body } = await this._client.run('transformations', pdfFile, {
+      method: 'watermark',
+      params: params as Record<string, unknown>,
+    });
+    return body;
+  }
+
+  async stampPdf(
+    pdfBytes: Buffer,
+    image: { bytes: Buffer; contentType: ContentType } | undefined,
+    params: StampParams,
+  ): Promise<Buffer> {
+    const pdfFile = createBytesFile(ContentType.PDF, pdfBytes, 'input.pdf');
+    const files =
+      image === undefined
+        ? pdfFile
+        : [pdfFile, createBytesFile(image.contentType, image.bytes, 'stamp')];
+    const { body } = await this._client.run('transformations', files, {
+      method: 'stamp',
+      params: params as unknown as Record<string, unknown>,
     });
     return body;
   }

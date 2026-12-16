@@ -66,6 +66,8 @@ describe('transformation tools', () => {
       extractFillableFormData: vi.fn(),
       redactPdf: vi.fn(),
       watermarkPdf: vi.fn(),
+      watermarkPdfWithText: vi.fn(),
+      stampPdf: vi.fn(),
       ocrPdf: vi.fn(),
       optimizePdf: vi.fn(),
       compressPdf: vi.fn(),
@@ -556,6 +558,326 @@ describe('transformation tools', () => {
       );
 
       expect(filesHandlerMock.write).not.toHaveBeenCalled();
+    });
+
+    it('sends only the PDF for a text watermark', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.watermarkPdfWithText.mockResolvedValue(Buffer.from('watermarked'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-watermarked.pdf'));
+
+      await caller.call(
+        'watermark_pdf',
+        {
+          inputPath: path.join(tmpDir, 'doc.pdf'),
+          text: { value: 'text-value', font: 'times', bold: true, fontSize: 40, color: '#C00000' },
+          opacity: 0.3,
+          pageNumbers: ['2'],
+        },
+        { expectedResult: { outputFilename: 'doc-watermarked.pdf' } },
+      );
+
+      expect(filesHandlerMock.read).toHaveBeenCalledTimes(1);
+      expect(platformHandlerMock.watermarkPdf).not.toHaveBeenCalled();
+      expect(platformHandlerMock.watermarkPdfWithText).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        {
+          text: { value: 'text-value', font: 'times', bold: true, fontSize: 40, color: '#C00000' },
+          opacity: 0.3,
+          pageIndices: [1],
+        },
+      );
+      expect(filesHandlerMock.write).toHaveBeenCalledWith(
+        path.join(tmpDir, 'doc.pdf'),
+        Buffer.from('watermarked'),
+        { stemSuffix: 'watermarked', ext: 'pdf' },
+      );
+    });
+
+    it('passes keepAspectRatio for an image watermark', async () => {
+      filesHandlerMock.read
+        .mockReturnValueOnce(Buffer.from('pdf-bytes'))
+        .mockReturnValueOnce(Buffer.from('image-bytes'));
+      platformHandlerMock.watermarkPdf.mockResolvedValue(Buffer.from('watermarked'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-watermarked.pdf'));
+
+      await caller.call('watermark_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        imagePath: path.join(tmpDir, 'watermark.png'),
+        keepAspectRatio: true,
+      });
+
+      expect(platformHandlerMock.watermarkPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        Buffer.from('image-bytes'),
+        ContentType.PNG,
+        { keepAspectRatio: true },
+      );
+    });
+
+    it.each([
+      ['both', { imagePath: '/tmp/test-dir/watermark.png', text: { value: 'text-value' } }],
+      ['neither', {}],
+      ['neither (nulls)', { imagePath: null, text: null }],
+    ])('rejects %s of imagePath and text before reading or uploading', async (_name, content) => {
+      const result = await caller.call(
+        'watermark_pdf',
+        { inputPath: path.join(tmpDir, 'doc.pdf'), ...content },
+        { expectError: true },
+      );
+
+      expect(JSON.stringify(result.content)).toContain('imagePath');
+      expect(JSON.stringify(result.content)).toContain('text');
+      expect(filesHandlerMock.read).not.toHaveBeenCalled();
+      expect(platformHandlerMock.watermarkPdf).not.toHaveBeenCalled();
+      expect(platformHandlerMock.watermarkPdfWithText).not.toHaveBeenCalled();
+    });
+
+    it('treats null optional fields as omitted', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.watermarkPdfWithText.mockResolvedValue(Buffer.from('watermarked'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-watermarked.pdf'));
+
+      await caller.call('watermark_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        imagePath: null,
+        text: { value: 'text-value' },
+        keepAspectRatio: null,
+        centerOnPage: null,
+        contentDepth: null,
+        fitToPageWidth: null,
+        fitToPageHeight: null,
+        opacity: null,
+        pageNumbers: null,
+        rotateWithPage: null,
+        rotation: null,
+      });
+
+      expect(platformHandlerMock.watermarkPdfWithText).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        { text: { value: 'text-value' } },
+      );
+    });
+
+    it('rejects text outside the schema limits', async () => {
+      await caller.call(
+        'watermark_pdf',
+        { inputPath: path.join(tmpDir, 'doc.pdf'), text: { value: 'text-value', fontSize: 1001 } },
+        { expectError: true },
+      );
+
+      expect(platformHandlerMock.watermarkPdfWithText).not.toHaveBeenCalled();
+    });
+
+    it('declares closed object schemas with only inputPath required', async () => {
+      const schema = await caller.inputSchemaOf('watermark_pdf');
+
+      expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+      expect(schema.required).toEqual(['inputPath']);
+    });
+  });
+
+  describe('stamp_pdf', () => {
+    const _boundingBox = [40, 40, 200, 60];
+
+    it('sends only the PDF for a text stamp', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.stampPdf.mockResolvedValue(Buffer.from('stamped'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-stamped.pdf'));
+
+      await caller.call(
+        'stamp_pdf',
+        {
+          inputPath: path.join(tmpDir, 'doc.pdf'),
+          text: { value: 'text-value', align: 'left' },
+          pageNumbers: ['1'],
+          boundingBox: _boundingBox,
+          anchor: 'top_right',
+          opacity: 0.5,
+          rotation: 10,
+          contentDepth: 'below_existing',
+        },
+        { expectedResult: { outputFilename: 'doc-stamped.pdf' } },
+      );
+
+      expect(filesHandlerMock.read).toHaveBeenCalledTimes(1);
+      expect(platformHandlerMock.stampPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        undefined,
+        {
+          pageIndices: [0],
+          boundingBox: _boundingBox,
+          anchor: 'top_right',
+          text: { value: 'text-value', align: 'left' },
+          opacity: 0.5,
+          rotation: 10,
+          contentDepth: 'below_existing',
+        },
+      );
+      expect(filesHandlerMock.write).toHaveBeenCalledWith(
+        path.join(tmpDir, 'doc.pdf'),
+        Buffer.from('stamped'),
+        { stemSuffix: 'stamped', ext: 'pdf' },
+      );
+    });
+
+    it('sends the PDF and the image for an image stamp', async () => {
+      filesHandlerMock.read
+        .mockReturnValueOnce(Buffer.from('pdf-bytes'))
+        .mockReturnValueOnce(Buffer.from('image-bytes'));
+      platformHandlerMock.stampPdf.mockResolvedValue(Buffer.from('stamped'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-stamped.pdf'));
+
+      await caller.call('stamp_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        imagePath: path.join(tmpDir, 'signature.png'),
+        pageNumbers: ['last'],
+        boundingBox: _boundingBox,
+        keepAspectRatio: false,
+      });
+
+      expect(platformHandlerMock.stampPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        { bytes: Buffer.from('image-bytes'), contentType: ContentType.PNG },
+        { pageIndices: [-1], boundingBox: _boundingBox, keepAspectRatio: false },
+      );
+    });
+
+    it.each([
+      ['both', { imagePath: '/tmp/test-dir/signature.png', text: { value: 'text-value' } }],
+      ['neither', {}],
+    ])('rejects %s of imagePath and text before reading or uploading', async (_name, content) => {
+      const result = await caller.call(
+        'stamp_pdf',
+        {
+          inputPath: path.join(tmpDir, 'doc.pdf'),
+          pageNumbers: ['1'],
+          boundingBox: _boundingBox,
+          ...content,
+        },
+        { expectError: true },
+      );
+
+      expect(JSON.stringify(result.content)).toContain('imagePath');
+      expect(JSON.stringify(result.content)).toContain('text');
+      expect(filesHandlerMock.read).not.toHaveBeenCalled();
+      expect(platformHandlerMock.stampPdf).not.toHaveBeenCalled();
+    });
+
+    it('maps page numbers to 0-based indices, "last" to -1, without duplicates', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.stampPdf.mockResolvedValue(Buffer.from('stamped'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-stamped.pdf'));
+
+      await caller.call('stamp_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        text: { value: 'text-value' },
+        pageNumbers: ['3', '1', '3-5', 'last', 'last', '4-4'],
+        boundingBox: _boundingBox,
+      });
+
+      expect(platformHandlerMock.stampPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        undefined,
+        expect.objectContaining({ pageIndices: [2, 0, 3, 4, -1] }),
+      );
+    });
+
+    it.each(['0', '-1', '5-3', '1-0', 'abc', '', ' 2', '1.5', 'Last', '1-2-3'])(
+      'rejects invalid page number %j before reading or uploading',
+      async (pageNumber) => {
+        await caller.call(
+          'stamp_pdf',
+          {
+            inputPath: path.join(tmpDir, 'doc.pdf'),
+            text: { value: 'text-value' },
+            pageNumbers: ['1', pageNumber],
+            boundingBox: _boundingBox,
+          },
+          { expectError: true },
+        );
+
+        expect(filesHandlerMock.read).not.toHaveBeenCalled();
+        expect(platformHandlerMock.stampPdf).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['empty pageNumbers', { pageNumbers: [] }],
+      ['missing pageNumbers', { pageNumbers: undefined }],
+      ['missing boundingBox', { boundingBox: undefined }],
+      ['short boundingBox', { boundingBox: [1, 2, 3] }],
+      ['unknown text field', { text: { value: 'text-value', shadow: true } }],
+      ['fontSize above 1000', { text: { value: 'text-value', fontSize: 1001 } }],
+      ['invalid color', { text: { value: 'text-value', color: 'red' } }],
+      ['empty text value', { text: { value: '' } }],
+    ])('rejects %s', async (_name, overrides) => {
+      await caller.call(
+        'stamp_pdf',
+        {
+          inputPath: path.join(tmpDir, 'doc.pdf'),
+          text: { value: 'text-value' },
+          pageNumbers: ['1'],
+          boundingBox: _boundingBox,
+          ...overrides,
+        },
+        { expectError: true },
+      );
+
+      expect(platformHandlerMock.stampPdf).not.toHaveBeenCalled();
+    });
+
+    it('treats null optional fields as omitted', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.stampPdf.mockResolvedValue(Buffer.from('stamped'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-stamped.pdf'));
+
+      await caller.call('stamp_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        imagePath: null,
+        text: { value: 'text-value' },
+        pageNumbers: ['2'],
+        boundingBox: _boundingBox,
+        anchor: null,
+        keepAspectRatio: null,
+        opacity: null,
+        rotation: null,
+        contentDepth: null,
+      });
+
+      expect(platformHandlerMock.stampPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        undefined,
+        {
+          pageIndices: [1],
+          boundingBox: _boundingBox,
+          text: { value: 'text-value' },
+        },
+      );
+    });
+
+    it('returns error when platform handler throws', async () => {
+      filesHandlerMock.read.mockReturnValueOnce(Buffer.from('pdf-bytes'));
+      platformHandlerMock.stampPdf.mockRejectedValue(new GenericFailedError());
+
+      await caller.call(
+        'stamp_pdf',
+        {
+          inputPath: path.join(tmpDir, 'doc.pdf'),
+          text: { value: 'text-value' },
+          pageNumbers: ['1'],
+          boundingBox: _boundingBox,
+        },
+        { expectError: true },
+      );
+
+      expect(filesHandlerMock.write).not.toHaveBeenCalled();
+    });
+
+    it('declares a closed object schema with the contract required fields', async () => {
+      const schema = await caller.inputSchemaOf('stamp_pdf');
+
+      expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+      expect(schema.required).toEqual(['inputPath', 'pageNumbers', 'boundingBox']);
     });
   });
 
