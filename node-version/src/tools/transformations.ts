@@ -630,7 +630,7 @@ export function register(server: McpServer, context: AppContext): void {
           .enum(['horizontal', 'vertical', 'both'])
           .optional()
           .nullable()
-          .describe('Flip direction for the watermark'),
+          .describe('Mirror an image watermark. Ignored with text, which is never mirrored.'),
         opacity: z
           .number()
           .min(0)
