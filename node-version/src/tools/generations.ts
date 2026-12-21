@@ -71,7 +71,7 @@ export function register(server: McpServer, context: AppContext): void {
       inputSchema: {
         ...singleFileInputSchema.shape,
         fields: z
-          .record(z.union([z.string(), z.number(), z.boolean()]))
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
           .optional()
           .describe(
             'Map of form field names to their values. Values may be strings, numbers, or ' +
