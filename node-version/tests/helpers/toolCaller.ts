@@ -13,6 +13,15 @@ export class ToolCaller {
     this._client = client;
   }
 
+  async inputSchemaOf(toolName: string): Promise<Record<string, unknown>> {
+    const { tools } = await this._client.listTools();
+    const tool = tools.find((candidate) => candidate.name === toolName);
+    if (tool === undefined) {
+      throw new Error(`Tool not found: ${toolName}`);
+    }
+    return tool.inputSchema;
+  }
+
   async call(
     toolName: string,
     args: Record<string, unknown>,

@@ -21,6 +21,8 @@ export interface MockPlatformHandler {
   flattenPdf: ReturnType<typeof vi.fn>;
   redactPdf: ReturnType<typeof vi.fn>;
   watermarkPdf: ReturnType<typeof vi.fn>;
+  watermarkPdfWithText: ReturnType<typeof vi.fn>;
+  stampPdf: ReturnType<typeof vi.fn>;
   ocrPdf: ReturnType<typeof vi.fn>;
   optimizePdf: ReturnType<typeof vi.fn>;
   compressPdf: ReturnType<typeof vi.fn>;
@@ -54,6 +56,8 @@ export function createPlatformHandlerMock(): MockPlatformHandler {
     flattenPdf: vi.fn(),
     redactPdf: vi.fn(),
     watermarkPdf: vi.fn(),
+    watermarkPdfWithText: vi.fn(),
+    stampPdf: vi.fn(),
     ocrPdf: vi.fn(),
     optimizePdf: vi.fn(),
     compressPdf: vi.fn(),
