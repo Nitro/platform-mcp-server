@@ -109,6 +109,7 @@ export interface WatermarkParams {
   readonly text?: TextContent;
   readonly keepAspectRatio?: boolean;
   readonly boundingBox?: number[] | null;
+  readonly boundingBoxFormat?: 'size' | 'corners';
   readonly centerOnPage?: boolean;
   readonly contentDepth?: 'above_existing' | 'below_existing';
   readonly fitToPageWidth?: boolean;

@@ -597,8 +597,8 @@ export function register(server: McpServer, context: AppContext): void {
           .optional()
           .nullable()
           .describe(
-            'Bounding box [x0, y0, x1, y1] in PDF points for watermark placement. ' +
-              'Required unless both fitToPageWidth and fitToPageHeight are true.',
+            '[x, y, w, h] in PDF points for watermark placement: the top-left corner, then the ' +
+              'width and height (> 0). Required unless both fitToPageWidth and fitToPageHeight are true.',
           ),
         centerOnPage: z
           .boolean()
@@ -672,7 +672,10 @@ export function register(server: McpServer, context: AppContext): void {
             : undefined;
 
         const params: WatermarkParams = {
-          ...(args.boundingBox !== undefined && { boundingBox: args.boundingBox }),
+          ...(_isSet(args.boundingBox) && {
+            boundingBox: args.boundingBox,
+            boundingBoxFormat: 'size' as const,
+          }),
           ...(_isSet(args.centerOnPage) && { centerOnPage: args.centerOnPage }),
           ...(_isSet(args.contentDepth) && { contentDepth: args.contentDepth }),
           ...(_isSet(args.fitToPageWidth) && { fitToPageWidth: args.fitToPageWidth }),
