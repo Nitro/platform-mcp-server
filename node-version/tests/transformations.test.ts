@@ -494,6 +494,7 @@ describe('transformation tools', () => {
         ContentType.PNG,
         {
           boundingBox: [100, 100, 200, 120],
+          boundingBoxFormat: 'size',
           centerOnPage: true,
           contentDepth: 'above_existing',
           fitToPageWidth: false,
@@ -503,6 +504,29 @@ describe('transformation tools', () => {
           rotateWithPage: true,
           rotation: 45,
         },
+      );
+    });
+
+    it('sends no box format when there is no box', async () => {
+      filesHandlerMock.read
+        .mockReturnValueOnce(Buffer.from('pdf-bytes'))
+        .mockReturnValueOnce(Buffer.from('image-bytes'));
+      platformHandlerMock.watermarkPdf.mockResolvedValue(Buffer.from('watermarked'));
+      filesHandlerMock.write.mockReturnValue(path.join(tmpDir, 'doc-watermarked.pdf'));
+
+      await caller.call('watermark_pdf', {
+        inputPath: path.join(tmpDir, 'doc.pdf'),
+        imagePath: path.join(tmpDir, 'watermark.png'),
+        boundingBox: null,
+        fitToPageWidth: true,
+        fitToPageHeight: true,
+      });
+
+      expect(platformHandlerMock.watermarkPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf-bytes'),
+        Buffer.from('image-bytes'),
+        ContentType.PNG,
+        { fitToPageWidth: true, fitToPageHeight: true },
       );
     });
 
